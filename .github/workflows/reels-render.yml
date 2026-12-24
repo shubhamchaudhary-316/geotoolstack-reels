@@ -1,0 +1,177 @@
+# Render one reel from a script JSON.
+#
+#   voice (Chatterbox, CPU) → word timings (whisper.cpp base.en) → music bed →
+#   Remotion render → loudnorm to -14 LUFS → ffprobe checks + contact sheet →
+#   upload MP4 + cover to R2 (media.geotoolstack.com)
+#
+# Started by hand only (Actions tab, or `gh workflow run reels-render.yml`), which
+# needs write access. This repo is PUBLIC: never add a pull_request or
+# pull_request_target trigger here, and never print a secret. Logs and artifacts
+# can be seen by anyone.
+name: reels-render
+
+on:
+  workflow_dispatch:
+    inputs:
+      script:
+        description: Script JSON to render
+        default: reels/scripts/2026-12-15-B-facts-in-text.json
+      upload:
+        description: Upload the MP4 and cover to R2
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: reels-render
+  cancel-in-progress: true
+
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      SCRIPT: ${{ inputs.script }}
+      UPLOAD: ${{ inputs.upload }}
+      OUT: ${{ github.workspace }}/out
+      WHISPER_DIR: /home/runner/.cache/whisper-cpp
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false # this workflow never pushes
+
+      - name: Check the script path
+        run: |
+          [[ "$SCRIPT" =~ ^reels/scripts/[A-Za-z0-9._-]+\.json$ && -f "$SCRIPT" ]] || { echo "::error::script must be an existing reels/scripts/<file>.json"; exit 1; }
+
+      - name: Install ffmpeg
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+
+      # ---- Voice: Chatterbox on the runner's CPU
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.11'
+          cache: pip
+          cache-dependency-path: scripts/reels/requirements-voice.txt
+      - name: Cache Chatterbox weights
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.cache/huggingface
+          key: hf-chatterbox-0.1.7
+      - name: Install Chatterbox (CPU torch)
+        run: pip install -q -r scripts/reels/requirements-voice.txt
+      - name: Voice the script (Chatterbox, built-in voice, exaggeration 0.7, cfg 0.35)
+        run: python scripts/reels/voice.py "$SCRIPT" "$OUT/voice" --device cpu
+
+      # ---- One-time: cut Kai out of the portrait (committed after the first run)
+      - name: Cut out the avatar (rembg, only if reels/kai-cutout.png is missing)
+        run: |
+          if [ -f reels/kai-cutout.png ]; then echo "cut-out already in the repo"; cp reels/kai-cutout.png "$OUT/kai-cutout.png"; exit 0; fi
+          /usr/bin/python3 -m venv /tmp/rembg   # rembg 2.0.9x needs Python 3.12 (the runner's system Python)
+          /tmp/rembg/bin/pip install -q "rembg[cpu]==2.0.92"
+          /tmp/rembg/bin/python scripts/reels/cutout.py reels/cofounder-face.png "$OUT/kai-cutout.png"
+
+      # ---- Word timings (whisper.cpp base.en), music bed, render
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: reels/remotion/package-lock.json
+      - name: Install the Remotion project
+        working-directory: reels/remotion
+        run: npm ci
+      - name: Cache whisper.cpp and its base.en model
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: /home/runner/.cache/whisper-cpp
+          key: whisper-cpp-1.7.6-base.en-${{ runner.os }}
+      - name: Word timings for the captions (whisper.cpp)
+        working-directory: reels/remotion
+        run: node scripts/align.mjs "$GITHUB_WORKSPACE/$SCRIPT" "$OUT/voice" "$OUT/timing.json"
+      - name: Music bed and whoosh (made from scratch, CC0)
+        run: |
+          secs=$(python -c "import json;print(json.load(open('$OUT/timing.json'))['voiceSeconds'] + 1.5)")
+          python scripts/reels/make-bed.py "$secs" "$OUT/bed.wav" "$OUT/whoosh.wav"
+      - name: Render (Remotion)
+        working-directory: reels/remotion
+        run: |
+          cp "$OUT/voice/voice.wav" "$OUT/bed.wav" "$OUT/whoosh.wav" "$OUT/kai-cutout.png" public/
+          cp "$GITHUB_WORKSPACE/reels/cofounder-face.png" public/face.png
+          python - <<'EOF'
+          import json, os
+          out = os.environ["OUT"]
+          props = {
+              "script": json.load(open(os.path.join(os.environ["GITHUB_WORKSPACE"], os.environ["SCRIPT"]))),
+              "timing": json.load(open(f"{out}/timing.json")),
+              "assets": {"voice": "voice.wav", "bed": "bed.wav", "whoosh": "whoosh.wav", "face": "face.png", "cutout": "kai-cutout.png"},
+          }
+          json.dump(props, open(f"{out}/props.json", "w"))
+          EOF
+          start=$(date +%s)
+          npx remotion render src/index.ts TemplateB "$OUT/raw.mp4" --props="$OUT/props.json" --license-key=free-license --concurrency=4 --log=warn
+          echo "RENDER_SECONDS=$(( $(date +%s) - start ))" >> "$GITHUB_ENV"
+
+      # ---- Finish and check
+      - name: Loudness to -14 LUFS, ffprobe checks, contact sheet
+        run: python scripts/reels/finish.py "$OUT/raw.mp4" "$OUT"
+
+      - name: Upload to R2
+        if: env.UPLOAD == 'true'
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+          AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+          R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }} # a secret, so the account ID stays out of public logs
+          R2_PUBLIC_URL: https://media.geotoolstack.com
+        run: |
+          test -n "$AWS_ACCESS_KEY_ID" || { echo "::error::R2_ACCESS_KEY_ID secret is missing"; exit 1; }
+          slug=$(basename "$SCRIPT" .json)
+          key="previews/${slug}-r${GITHUB_RUN_NUMBER}"
+          aws s3 cp "$OUT/reel.mp4" "s3://geotoolstack-reels/$key.mp4" --endpoint-url "$R2_ENDPOINT" --content-type video/mp4 --no-progress
+          aws s3 cp "$OUT/cover.jpg" "s3://geotoolstack-reels/$key-cover.jpg" --endpoint-url "$R2_ENDPOINT" --content-type image/jpeg --no-progress
+          for f in "$key.mp4" "$key-cover.jpg"; do
+            code=$(curl -s -o /dev/null -w '%{http_code}' "$R2_PUBLIC_URL/$f")
+            echo "$R2_PUBLIC_URL/$f -> HTTP $code"
+            [ "$code" = 200 ] || { echo "::error::$R2_PUBLIC_URL/$f is not public (HTTP $code)"; exit 1; }
+          done
+          echo "REEL_URL=$R2_PUBLIC_URL/$key.mp4" >> "$GITHUB_ENV"
+          echo "COVER_URL=$R2_PUBLIC_URL/$key-cover.jpg" >> "$GITHUB_ENV"
+
+      - name: Summary
+        if: always()
+        run: |
+          python - <<'EOF' >> "$GITHUB_STEP_SUMMARY"
+          import json, os
+          out = os.environ["OUT"]
+          def load(p):
+              try: return json.load(open(f"{out}/{p}"))
+              except Exception: return None
+          v, c, t = load("voice/voice.json"), load("check.json"), load("timing.json")
+          print("## Reel render\n")
+          if os.environ.get("REEL_URL"): print(f"- **Watch:** {os.environ['REEL_URL']}\n- Cover: {os.environ['COVER_URL']}")
+          if v: print(f"- Voice (Chatterbox, {v['device']}, {v['torchThreads']} threads): {v['audioSeconds']} s of audio in {v['voicingSeconds']} s "
+                      f"(model load {v['modelLoadSeconds']} s) → **{v['voicingSecondsPer30sAudio']} s per 30 s of audio**")
+          if t: print(f"- Hook: {round(t['scenes'][0]['end'] - t['scenes'][0]['start'], 2)} s (check wants ≤ 3.0 s); voice ends at {round(t['voiceSeconds'], 2)} s")
+          if os.environ.get("RENDER_SECONDS"): print(f"- Remotion render: {os.environ['RENDER_SECONDS']} s")
+          if c: print(f"- Checks: {'passed' if c['passed'] else 'FAILED'}: {c['width']}×{c['height']}, {c['fps']} fps, {c['seconds']} s, {c['loudnessLUFS']} LUFS, audio streams {c['audioStreams']}")
+          EOF
+          cat "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: reel
+          path: |
+            out/reel.mp4
+            out/cover.jpg
+            out/contact.jpg
+            out/check.json
+            out/timing.json
+            out/voice/voice.json
+            out/voice/voice.wav
+            out/kai-cutout.png
+          retention-days: 14

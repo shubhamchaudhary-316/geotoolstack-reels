@@ -1,0 +1,5 @@
+node_modules/
+out/
+# filled by the workflow for each render
+public/*
+!public/.gitkeep

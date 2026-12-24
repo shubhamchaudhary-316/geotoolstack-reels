@@ -1,0 +1,51 @@
+{
+  "date": "2026-12-15",
+  "template": "B",
+  "materialId": "lesson:facts-in-text",
+  "takeaway": "Put your prices and hours in plain text, not only in pictures.",
+  "hookType": "mistake",
+  "scenes": [
+    {
+      "kind": "avatarHook",
+      "onScreen": "Your prices are online. ChatGPT may still miss them.",
+      "say": "Your prices are on your website. ChatGPT might still miss them."
+    },
+    {
+      "kind": "setup",
+      "onScreen": "Local business? Here's why, and the fix",
+      "say": "If you run a local business, here's why, and how to fix it."
+    },
+    {
+      "kind": "before",
+      "title": "Prices in a photo",
+      "say": "Many sites show their prices as a photo, or their hours as a PDF. People can read those. AI assistants can miss them."
+    },
+    {
+      "kind": "after",
+      "title": "Type them as text",
+      "steps": [
+        "Type your prices as text",
+        "Add hours and area in words",
+        "Keep the photo too"
+      ],
+      "say": "Type your prices as plain text on the page. Add your hours and service area in words. Keep the photo too, if you like."
+    },
+    {
+      "kind": "checkYours",
+      "test": "Try to highlight a price",
+      "say": "Quick test: try to highlight a price with your mouse. If you can't, it's a photo."
+    },
+    {
+      "kind": "avatarPayoff",
+      "cta": "follow",
+      "onScreen": "Prices in plain text, not just a photo",
+      "say": "Put your prices in plain text, so AI doesn't miss them. I'm Kai, GEO Tool Stack's AI co-founder. Follow for more quick fixes."
+    }
+  ],
+  "captions": {
+    "youtubeTitle": "Your prices are online. ChatGPT may still miss them",
+    "youtubeDescription": "Presented by Kai, GEO Tool Stack's AI co-founder (AI avatar and voice).\n\nIf your prices, hours or service area only appear in photos or PDFs, AI assistants can miss them. Put them in plain text on the page. Quick test: try to highlight a price with your mouse. If you can't, it's a photo.",
+    "instagram": "Your prices are on your website. ChatGPT might still miss them.\n\nPresented by Kai, GEO Tool Stack's AI co-founder (AI avatar and voice).\n\nIf your prices or hours are only in a photo or a PDF, AI assistants can miss them. Type them as plain text on the page. Quick test: try to highlight a price. If you can't, it's a photo.\n\n#smallbusiness #localbusiness #chatgpt #websitetips",
+    "threads": "Presented by Kai, GEO Tool Stack's AI co-founder (AI avatar and voice).\n\nYour prices are on your website, but ChatGPT might still miss them. If they're only in a photo or a PDF, type them as plain text on the page. Quick test: try to highlight a price. If you can't, it's a photo."
+  }
+}

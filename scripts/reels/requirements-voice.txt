@@ -1,0 +1,6 @@
+# Kai's voice on the Actions CPU runner (scripts/reels/voice.py). CPU-only torch
+# first, so pip doesn't pull the ~3 GB CUDA build that chatterbox-tts would.
+--extra-index-url https://download.pytorch.org/whl/cpu
+torch==2.6.0+cpu
+torchaudio==2.6.0+cpu
+chatterbox-tts==0.1.7
