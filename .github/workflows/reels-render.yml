@@ -130,7 +130,7 @@ jobs:
         run: |
           test -n "$AWS_ACCESS_KEY_ID" || { echo "::error::R2_ACCESS_KEY_ID secret is missing"; exit 1; }
           slug=$(basename "$SCRIPT" .json)
-          key="previews/${slug}-r${GITHUB_RUN_NUMBER}"
+          key="previews/${slug}-pub${GITHUB_RUN_NUMBER}" # "pub": never overwrites the older -rN previews
           aws s3 cp "$OUT/reel.mp4" "s3://geotoolstack-reels/$key.mp4" --endpoint-url "$R2_ENDPOINT" --content-type video/mp4 --no-progress
           aws s3 cp "$OUT/cover.jpg" "s3://geotoolstack-reels/$key-cover.jpg" --endpoint-url "$R2_ENDPOINT" --content-type image/jpeg --no-progress
           for f in "$key.mp4" "$key-cover.jpg"; do
